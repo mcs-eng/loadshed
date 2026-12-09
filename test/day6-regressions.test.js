@@ -250,6 +250,28 @@ test('restoreAll validates its caller like every other mutator', () => {
   assert.match(loadshedSource, /restoreAll\(caller = 'page-control'\) \{\s*ensureCaller\(caller\);/);
 });
 
+test('setBusyworkLevel rejects malformed levels instead of coercing them and clearing pressure', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  for (const [input, expected] of [['70', 70], ['12.5', 12.5], ['0', 0], ['100', 100], [70, 70], [0, 0]]) {
+    assert.equal(runtime.setBusyworkLevel(input, 'page-control'), expected, `${JSON.stringify(input)} is a valid level`);
+  }
+  runtime.setBusyworkLevel('100', 'page-control');
+  for (const input of ['', ' ', '\n', ' 70', '70 ', '0x10', '1e1', '-1', '101', 'Infinity', null, undefined, false, true, [], NaN, Infinity, -1, 101]) {
+    assert.throws(
+      () => runtime.setBusyworkLevel(input, 'page-control'),
+      { name: 'TypeError', message: 'Busywork level must be between 0 and 100.' },
+      `${String(input)} (${typeof input}) must be refused`
+    );
+    assert.equal(runtime.getSnapshot().pressure, 100, `${String(input)} (${typeof input}) must not change pressure`);
+  }
+  // Baseline kept from before the fix: a decimal string past double precision
+  // rounds exactly as Number() does, so this one reads as 100 and is accepted.
+  runtime.setBusyworkLevel('70', 'page-control');
+  assert.equal(runtime.setBusyworkLevel('100.00000000000000001', 'page-control'), 100);
+  runtime.stop();
+});
+
 test('sinceIso accepts only ISO 8601 instants and filters from the epoch correctly', () => {
   const env = sandbox();
   const runtime = runtimeIn(env);

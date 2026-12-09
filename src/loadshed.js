@@ -256,7 +256,8 @@
 
     setBusyworkLevel(level, caller = 'page-control') {
       ensureCaller(caller);
-      const value = Number(level);
+      const value = typeof level === 'number' ? level
+        : (typeof level === 'string' && /^\d+(\.\d+)?$/.test(level) ? Number(level) : NaN);
       if (!Number.isFinite(value) || value < 0 || value > 100) throw new TypeError('Busywork level must be between 0 and 100.');
       if (value >= this.controller.pressureThreshold && this.pressure < this.controller.pressureThreshold) this.pressureSince = now();
       if (value < this.controller.pressureThreshold) this.pressureSince = 0;
