@@ -265,6 +265,10 @@ test('setBusyworkLevel rejects malformed levels instead of coercing them and cle
     );
     assert.equal(runtime.getSnapshot().pressure, 100, `${String(input)} (${typeof input}) must not change pressure`);
   }
+  // Baseline kept from before the fix: a decimal string past double precision
+  // rounds exactly as Number() does, so this one reads as 100 and is accepted.
+  runtime.setBusyworkLevel('70', 'page-control');
+  assert.equal(runtime.setBusyworkLevel('100.00000000000000001', 'page-control'), 100);
   runtime.stop();
 });
 
