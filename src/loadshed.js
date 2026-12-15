@@ -14,7 +14,22 @@
   const SHED_DWELL_MS = 900;
   const PAGE_MEASURED_FALLBACK_MS = 80;
   const INTERACTION_MATCH_WINDOW_MS = 8;
-  const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+  // Closed grammar for sinceIso: YYYY-MM-DD (a real calendar day, read as UTC midnight), or that date plus
+  // THH:MM[:SS[.fff]] and a mandatory Z or +/-HH:MM. Hours 00-23, minutes and seconds 00-59, offset hours 00-23.
+  const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](\d{2}):(\d{2})))?$/;
+  function parseSinceIso(text) {
+    const match = ISO_DATE_PATTERN.exec(text);
+    if (!match) return NaN;
+    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const calendar = new Date(0);
+    calendar.setUTCFullYear(year, month - 1, day);
+    if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return NaN;
+    if (match[4] !== undefined) {
+      if (Number(match[4]) > 23 || Number(match[5]) > 59 || (match[6] !== undefined && Number(match[6]) > 59)) return NaN;
+      if (match[8] !== undefined && (Number(match[8]) > 23 || Number(match[9]) > 59)) return NaN;
+    }
+    return Date.parse(text);
+  }
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const now = () => performance.now();
   const isoNow = () => new Date().toISOString();
@@ -639,8 +654,8 @@
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError('limit must be an integer from 1 to 100.');
       let since = null;
       if (own(input, 'sinceIso')) {
-        if (typeof input.sinceIso !== 'string' || !ISO_DATE_PATTERN.test(input.sinceIso)) throw new TypeError('sinceIso must be an ISO date string.');
-        since = Date.parse(input.sinceIso);
+        if (typeof input.sinceIso !== 'string') throw new TypeError('sinceIso must be an ISO date string.');
+        since = parseSinceIso(input.sinceIso);
         if (!Number.isFinite(since)) throw new TypeError('sinceIso must be an ISO date string.');
       }
       const receipts = this.receipts.slice(0, HISTORY_LIMITS.receipts)

@@ -286,6 +286,59 @@ test('sinceIso accepts only ISO 8601 instants and filters from the epoch correct
   runtime.stop();
 });
 
+test('sinceIso refuses impossible dates, T24:00 and a time without a zone, and reads valid forms as UTC', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const newest = seam.interventionReceipts({}).receipts[0];
+  const at = Date.parse(newest.atIso);
+  assert.ok(Number.isFinite(at));
+  const count = (sinceIso) => seam.interventionReceipts({ sinceIso }).receipts.length;
+  const refused = (sinceIso) => assert.throws(() => seam.interventionReceipts({ sinceIso }), { message: /ISO date string/ });
+
+  // Impossible calendar days are refused, not rolled into the next month.
+  for (const text of ['2026-02-30', '2026-02-31', '2026-04-31', '2027-02-29', '2026-02-29', '2026-06-31', '2026-00-10', '2026-01-00',
+    '2026-02-30T00:00:00Z', '2027-02-29T12:00:00+00:00']) refused(text);
+  // Leap days that exist are accepted, and read as UTC midnight.
+  assert.equal(count('2028-02-29'), count('2028-02-29T00:00:00Z'));
+  assert.equal(count('2028-02-29'), count('2028-02-29T00:00:00.000+00:00'));
+  assert.equal(count('2000-02-29'), count('2000-02-29T00:00Z'));
+  refused('1900-02-29');
+
+  // A date-only value is UTC midnight: the receipt's own UTC day includes it, the next UTC day does not.
+  const day = newest.atIso.slice(0, 10);
+  assert.equal(count(day), seam.interventionReceipts({}).receipts.filter((r) => Date.parse(r.atIso) >= Date.parse(`${day}T00:00:00Z`)).length);
+  const nextDay = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  assert.equal(count(nextDay), 0);
+
+  // Hours 00-23 only; minutes, seconds and offset parts are range-checked too.
+  for (const text of ['2026-12-15T24:00:00Z', '2026-12-15T24:00Z', '2026-12-15T24:00:00.000Z', '2026-12-15T25:00Z', '2026-12-15T12:60Z',
+    '2026-12-15T12:00:60Z', '2026-12-15T12:00+24:00', '2026-12-15T12:00+05:60']) refused(text);
+  assert.equal(count('2026-12-15T23:59:59Z'), count('2026-12-15T23:59:59.999+00:00'));
+
+  // A time with no zone is never guessed.
+  for (const text of ['2026-12-15T23:30', '2026-12-15T23:30:00', '2026-12-15T23:30:00.000', '2026-12-15T00:00']) refused(text);
+
+  // Z, +00:00 and -05:00 give the exact instant: the receipt itself is included, one millisecond later is not.
+  const local = (offsetHours, ms) => new Date(ms + offsetHours * 3600000).toISOString().slice(0, -1);
+  const exact = [
+    new Date(at).toISOString(),
+    `${local(0, at)}+00:00`,
+    `${local(-5, at)}-05:00`,
+    `${local(5.5, at)}+05:30`
+  ];
+  const later = [
+    new Date(at + 1).toISOString(),
+    `${local(0, at + 1)}+00:00`,
+    `${local(-5, at + 1)}-05:00`,
+    `${local(5.5, at + 1)}+05:30`
+  ];
+  for (const text of exact) assert.ok(count(text) >= 1, `${text} must include the newest receipt`);
+  for (const text of later) assert.equal(count(text), 0, `${text} must exclude receipts older than it`);
+  runtime.stop();
+});
+
 test('receipt growth cannot stretch the protected Desk canvas', () => {
   const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.match(
