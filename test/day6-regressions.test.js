@@ -315,7 +315,10 @@ test('sinceIso refuses impossible dates, T24:00 and a time without a zone, and r
   // Hours 00-23 only; minutes, seconds and offset parts are range-checked too.
   for (const text of ['2026-12-15T24:00:00Z', '2026-12-15T24:00Z', '2026-12-15T24:00:00.000Z', '2026-12-15T25:00Z', '2026-12-15T12:60Z',
     '2026-12-15T12:00:60Z', '2026-12-15T12:00+24:00', '2026-12-15T12:00+05:60']) refused(text);
-  assert.equal(count('2026-12-15T23:59:59Z'), count('2026-12-15T23:59:59.999+00:00'));
+  // Both spellings of the last second of a past day are accepted. The day is long past, so the two counts
+  // cannot differ by a receipt that lands between them.
+  assert.equal(count('2020-12-15T23:59:59Z'), count('2020-12-15T23:59:59.999+00:00'));
+  assert.equal(count('2020-12-15T23:59:59Z'), seam.interventionReceipts({}).receipts.length);
 
   // A time with no zone is never guessed.
   for (const text of ['2026-12-15T23:30', '2026-12-15T23:30:00', '2026-12-15T23:30:00.000', '2026-12-15T00:00']) refused(text);
