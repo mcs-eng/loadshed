@@ -390,6 +390,20 @@ function checkSinceIsoGrammar(fixedIso) {
   runtime.stop();
 }
 
+test('the sinceIso tool description states the field ranges and that any other string is refused', () => {
+  const runtime = runtimeIn(sandboxAt('2026-12-15T12:00:00.000Z'));
+  const description = agentTool(runtime, 'get_intervention_receipts').inputSchema.properties.sinceIso.description;
+  for (const range of ['Hours and offset hours 00-23', 'minutes, seconds and offset minutes 00-59']) {
+    assert.ok(description.includes(range), `the description must state the range: ${range}`);
+  }
+  assert.ok(description.includes('Any other string is refused'), 'the description must close the grammar');
+  for (const shape of ['YYYY-MM-DD, a real calendar day read as UTC midnight', 'THH:MM, THH:MM:SS or THH:MM:SS.fraction',
+    'a required Z, +HH:MM or -HH:MM']) {
+    assert.ok(description.includes(shape), `the description must state the shape: ${shape}`);
+  }
+  runtime.stop();
+});
+
 test('receipt growth cannot stretch the protected Desk canvas', () => {
   const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.match(
