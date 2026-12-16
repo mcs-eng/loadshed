@@ -14,8 +14,8 @@
   const SHED_DWELL_MS = 900;
   const PAGE_MEASURED_FALLBACK_MS = 80;
   const INTERACTION_MATCH_WINDOW_MS = 8;
-  // Closed grammar for sinceIso: YYYY-MM-DD (a real calendar day, read as UTC midnight), or that date plus
-  // THH:MM[:SS[.fff]] and a mandatory Z or +/-HH:MM. Hours 00-23, minutes and seconds 00-59, offset hours 00-23.
+  // Closed grammar for sinceIso: YYYY-MM-DD (a real calendar day, read as UTC midnight), or that date plus THH:MM,
+  // THH:MM:SS or THH:MM:SS.fraction (one or more digits) and a mandatory Z or +/-HH:MM. Hours and offset hours 00-23; minutes, seconds and offset minutes 00-59.
   const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](\d{2}):(\d{2})))?$/;
   function parseSinceIso(text) {
     const match = ISO_DATE_PATTERN.exec(text);
