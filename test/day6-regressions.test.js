@@ -367,6 +367,11 @@ function checkSinceIsoGrammar(fixedIso) {
   const dayBefore = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
   assert.equal(count(`${dayBefore}T23:59:59Z`), count(`${dayBefore}T23:59:59.999+00:00`));
   assert.equal(count(`${dayBefore}T23:59:59Z`), seam.interventionReceipts({}).receipts.length);
+  // The upper bounds of the offset are accepted: offset hour 23 and offset minute 59, with either sign. Each of
+  // these instants falls on the UTC day before the receipt's day, so each count is all receipts.
+  for (const text of [`${dayBefore}T23:59+23:59`, `${dayBefore}T00:00-23:59`, `${dayBefore}T12:00+05:59`]) {
+    assert.equal(count(text), seam.interventionReceipts({}).receipts.length, `${text} must be accepted`);
+  }
 
   // A time with no zone is never guessed.
   for (const text of ['2026-12-15T23:30', '2026-12-15T23:30:00', '2026-12-15T23:30:00.000', '2026-12-15T00:00']) refused(text);
