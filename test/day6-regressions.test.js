@@ -287,7 +287,7 @@ test('sinceIso accepts only ISO 8601 instants and filters from the epoch correct
 });
 
 // The same sandbox as sandbox(), except that its Date reads a fixed wall clock, so every receipt is stamped
-// at fixedIso. Only the sinceIso grammar test below uses it; sandbox() and the other tests keep the real Date.
+// at fixedIso. The sinceIso grammar test and the sinceIso tool description test below use it; sandbox() keeps the real Date.
 function sandboxAt(fixedIso) {
   const fixed = Date.parse(fixedIso);
   class FixedDate extends Date {
