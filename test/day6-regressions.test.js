@@ -286,6 +286,129 @@ test('sinceIso accepts only ISO 8601 instants and filters from the epoch correct
   runtime.stop();
 });
 
+// The same sandbox as sandbox(), except that its Date reads a fixed wall clock, so every receipt is stamped
+// at fixedIso. The sinceIso grammar test and the sinceIso tool description test below use it; sandbox() keeps the real Date.
+function sandboxAt(fixedIso) {
+  const fixed = Date.parse(fixedIso);
+  class FixedDate extends Date {
+    constructor(...args) { if (args.length === 0) super(fixed); else super(...args); }
+    static now() { return fixed; }
+  }
+  const clock = { now: 1000 };
+  const observers = [];
+  const intervals = new Map();
+  const timeouts = new Map();
+  let timerId = 0;
+  class FakePerformanceObserver {
+    static supportedEntryTypes = ['longtask', 'event'];
+    constructor(callback) { this.callback = callback; this.type = null; observers.push(this); }
+    observe(options) { this.type = options.type; }
+    disconnect() { this.disconnected = true; }
+  }
+  const window = {};
+  window.window = window;
+  window.parent = window;
+  const context = {
+    window,
+    document: {},
+    performance: { now: () => clock.now },
+    PerformanceObserver: FakePerformanceObserver,
+    AbortController,
+    setInterval(callback, milliseconds) { const id = ++timerId; intervals.set(id, { callback, milliseconds }); return id; },
+    clearInterval(id) { intervals.delete(id); },
+    setTimeout(callback, milliseconds) { const id = ++timerId; timeouts.set(id, { callback, milliseconds }); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
+    Date: FixedDate, JSON, Math, Number, Object, Set, TypeError, Error, String, Array
+  };
+  vm.createContext(context);
+  vm.runInContext(loadshedSource, context, { filename: 'src/loadshed.js' });
+  return { clock, observers, intervals, timeouts, window };
+}
+
+// Fixed sandbox clocks: a day in the past, the last half second of a day, and a future new year.
+const SINCE_ISO_CLOCKS = ['2020-12-15T12:00:00.000Z', '2026-12-15T23:59:59.500Z', '2030-01-01T00:00:00.000Z'];
+
+test('sinceIso refuses impossible dates, T24:00 and a time without a zone, and reads valid forms as UTC', async (t) => {
+  for (const fixedIso of SINCE_ISO_CLOCKS) await t.test(`sandbox clock ${fixedIso}`, () => checkSinceIsoGrammar(fixedIso));
+});
+
+function checkSinceIsoGrammar(fixedIso) {
+  const env = sandboxAt(fixedIso);
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const newest = seam.interventionReceipts({}).receipts[0];
+  assert.equal(newest.atIso, fixedIso);
+  const at = Date.parse(newest.atIso);
+  assert.ok(Number.isFinite(at));
+  const count = (sinceIso) => seam.interventionReceipts({ sinceIso }).receipts.length;
+  const refused = (sinceIso) => assert.throws(() => seam.interventionReceipts({ sinceIso }), { message: /ISO date string/ });
+
+  // Impossible calendar days are refused, not rolled into the next month.
+  for (const text of ['2026-02-30', '2026-02-31', '2026-04-31', '2027-02-29', '2026-02-29', '2026-06-31', '2026-00-10', '2026-01-00',
+    '2026-02-30T00:00:00Z', '2027-02-29T12:00:00+00:00']) refused(text);
+  // Leap days that exist are accepted, and read as UTC midnight.
+  assert.equal(count('2028-02-29'), count('2028-02-29T00:00:00Z'));
+  assert.equal(count('2028-02-29'), count('2028-02-29T00:00:00.000+00:00'));
+  assert.equal(count('2000-02-29'), count('2000-02-29T00:00Z'));
+  refused('1900-02-29');
+
+  // A date-only value is UTC midnight: the receipt's own UTC day includes it, the next UTC day does not.
+  const day = newest.atIso.slice(0, 10);
+  assert.equal(count(day), seam.interventionReceipts({}).receipts.filter((r) => Date.parse(r.atIso) >= Date.parse(`${day}T00:00:00Z`)).length);
+  const nextDay = new Date(Date.parse(`${day}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
+  assert.equal(count(nextDay), 0);
+
+  // Hours 00-23 only; minutes, seconds and offset parts are range-checked too.
+  for (const text of ['2026-12-15T24:00:00Z', '2026-12-15T24:00Z', '2026-12-15T24:00:00.000Z', '2026-12-15T25:00Z', '2026-12-15T12:60Z',
+    '2026-12-15T12:00:60Z', '2026-12-15T12:00+24:00', '2026-12-15T12:00+05:60']) refused(text);
+  // Both spellings of the last second of the UTC day before the receipt's day are accepted. Every receipt
+  // carries the fixed clock, which is later than both, so both counts are all receipts.
+  const dayBefore = new Date(Date.parse(`${day}T00:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  assert.equal(count(`${dayBefore}T23:59:59Z`), count(`${dayBefore}T23:59:59.999+00:00`));
+  assert.equal(count(`${dayBefore}T23:59:59Z`), seam.interventionReceipts({}).receipts.length);
+  // The upper bounds of the offset are accepted: offset hour 23 and offset minute 59, with either sign. Each of
+  // these instants falls on the UTC day before the receipt's day, so each count is all receipts.
+  for (const text of [`${dayBefore}T23:59+23:59`, `${dayBefore}T00:00-23:59`, `${dayBefore}T12:00+05:59`]) {
+    assert.equal(count(text), seam.interventionReceipts({}).receipts.length, `${text} must be accepted`);
+  }
+
+  // A time with no zone is never guessed.
+  for (const text of ['2026-12-15T23:30', '2026-12-15T23:30:00', '2026-12-15T23:30:00.000', '2026-12-15T00:00']) refused(text);
+
+  // Z, +00:00 and -05:00 give the exact instant: the receipt itself is included, one millisecond later is not.
+  const local = (offsetHours, ms) => new Date(ms + offsetHours * 3600000).toISOString().slice(0, -1);
+  const exact = [
+    new Date(at).toISOString(),
+    `${local(0, at)}+00:00`,
+    `${local(-5, at)}-05:00`,
+    `${local(5.5, at)}+05:30`
+  ];
+  const later = [
+    new Date(at + 1).toISOString(),
+    `${local(0, at + 1)}+00:00`,
+    `${local(-5, at + 1)}-05:00`,
+    `${local(5.5, at + 1)}+05:30`
+  ];
+  for (const text of exact) assert.ok(count(text) >= 1, `${text} must include the newest receipt`);
+  for (const text of later) assert.equal(count(text), 0, `${text} must exclude receipts older than it`);
+  runtime.stop();
+}
+
+test('the sinceIso tool description states the field ranges and that any other string is refused', () => {
+  const runtime = runtimeIn(sandboxAt('2026-12-15T12:00:00.000Z'));
+  const description = agentTool(runtime, 'get_intervention_receipts').inputSchema.properties.sinceIso.description;
+  for (const range of ['Hours and offset hours 00-23', 'minutes, seconds and offset minutes 00-59']) {
+    assert.ok(description.includes(range), `the description must state the range: ${range}`);
+  }
+  assert.ok(description.includes('Any other string is refused'), 'the description must close the grammar');
+  for (const shape of ['YYYY-MM-DD, a real calendar day read as UTC midnight', 'THH:MM, THH:MM:SS or THH:MM:SS.fraction',
+    'a required Z, +HH:MM or -HH:MM']) {
+    assert.ok(description.includes(shape), `the description must state the shape: ${shape}`);
+  }
+  runtime.stop();
+});
+
 test('receipt growth cannot stretch the protected Desk canvas', () => {
   const indexSource = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.match(

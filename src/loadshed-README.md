@@ -87,7 +87,7 @@ Useful runtime methods are:
 - `protectElement({ elementId, protect }, caller)` protects or releases an allowed page element.
 - `recordPageMeasuredClick(event)` is the page-only fast-click fallback. It rejects injected events, waits for Event Timing first, and never overwrites a matching trusted Event Timing sample.
 - `applyAdaptation({ stepId, action }, caller)` accepts `shed`, `restore`, `pin`, and `unpin`.
-- `inspect({ windowMs })`, `adaptationOptions()`, and `interventionReceipts({ sinceIso, limit })` are read-only snapshots. `sinceIso`, when given, must be an ISO 8601 date or date-time string.
+- `inspect({ windowMs })`, `adaptationOptions()`, and `interventionReceipts({ sinceIso, limit })` are read-only snapshots. `sinceIso`, when given, must match this closed grammar, which is narrower than ISO 8601: `YYYY-MM-DD`, a real calendar day read as UTC midnight; or that date, then `THH:MM`, `THH:MM:SS` or `THH:MM:SS.fraction`, then a required zone, `Z`, `+HH:MM` or `-HH:MM`. Hours and offset hours run 00 to 23; minutes, seconds and offset minutes run 00 to 59. Every other string is refused with a `TypeError`, including an impossible day such as `2026-02-30`, a time with no zone such as `2026-12-15T23:30`, and hour 24 such as `2026-12-15T24:00Z`, which ISO 8601 allows but this API refuses.
 - `testSeam()` returns a readout and explicitly stamped setters. It has no route into the performance observers.
 
 Mutating API calls require one caller stamp: `webmcp-agent`, `page-control`, or `test-seam`.
@@ -103,7 +103,7 @@ When `document.modelContext.registerTool` is present, `.start()` registers these
 | `set_smoothness_contract` | mutation | Sets the 50–200 ms ceiling, declared protected element, and optional `active` state. |
 | `protect_experience_element` | mutation | Protects or releases one declared element. |
 | `apply_adaptation` | mutation | Sheds, restores, pins, or unpins one declared ladder step. |
-| `get_intervention_receipts` | read-only | Gets newest-first receipts, optionally since an ISO time and limited to 1–100. |
+| `get_intervention_receipts` | read-only | Gets newest-first receipts, optionally since a `sinceIso` cutoff in the grammar above and limited to 1–100. |
 
 Tool registration is attempted only on `document.modelContext`, not `navigator.modelContext`. In browsers without this surface the library still works through page controls and records registration as unsupported.
 

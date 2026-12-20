@@ -14,7 +14,22 @@
   const SHED_DWELL_MS = 900;
   const PAGE_MEASURED_FALLBACK_MS = 80;
   const INTERACTION_MATCH_WINDOW_MS = 8;
-  const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+  // Closed grammar for sinceIso: YYYY-MM-DD (a real calendar day, read as UTC midnight), or that date plus THH:MM,
+  // THH:MM:SS or THH:MM:SS.fraction (one or more digits) and a mandatory Z or +/-HH:MM. Hours and offset hours 00-23; minutes, seconds and offset minutes 00-59.
+  const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-](\d{2}):(\d{2})))?$/;
+  function parseSinceIso(text) {
+    const match = ISO_DATE_PATTERN.exec(text);
+    if (!match) return NaN;
+    const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const calendar = new Date(0);
+    calendar.setUTCFullYear(year, month - 1, day);
+    if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return NaN;
+    if (match[4] !== undefined) {
+      if (Number(match[4]) > 23 || Number(match[5]) > 59 || (match[6] !== undefined && Number(match[6]) > 59)) return NaN;
+      if (match[8] !== undefined && (Number(match[8]) > 23 || Number(match[9]) > 59)) return NaN;
+    }
+    return Date.parse(text);
+  }
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const now = () => performance.now();
   const isoNow = () => new Date().toISOString();
@@ -639,8 +654,8 @@
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new TypeError('limit must be an integer from 1 to 100.');
       let since = null;
       if (own(input, 'sinceIso')) {
-        if (typeof input.sinceIso !== 'string' || !ISO_DATE_PATTERN.test(input.sinceIso)) throw new TypeError('sinceIso must be an ISO date string.');
-        since = Date.parse(input.sinceIso);
+        if (typeof input.sinceIso !== 'string') throw new TypeError('sinceIso must be an ISO date string.');
+        since = parseSinceIso(input.sinceIso);
         if (!Number.isFinite(since)) throw new TypeError('sinceIso must be an ISO date string.');
       }
       const receipts = this.receipts.slice(0, HISTORY_LIMITS.receipts)
@@ -665,7 +680,7 @@
         this.toolDefinition('set_smoothness_contract', 'Set or turn off the page responsiveness promise.', { type: 'object', properties: { maxInteractionLatencyMs: { ...integer, minimum: 50, maximum: 200, description: 'Maximum acceptable click latency in milliseconds.' }, protectedElement: { type: 'string', description: 'Stable page-owned element ID that backs this promise.' }, active: { type: 'boolean', description: 'True to enforce the promise; false for full-fidelity contrast mode.' } }, required: ['maxInteractionLatencyMs', 'protectedElement'], additionalProperties: false }, (input, caller) => this.setContract(input, caller), false),
         this.toolDefinition('protect_experience_element', 'Protect or release one page-declared element.', { type: 'object', properties: { elementId: { type: 'string', description: 'Stable page-owned element ID to protect or release.' }, protect: { type: 'boolean', description: 'True to protect the element; false to release eligible protection.' } }, required: ['elementId', 'protect'], additionalProperties: false }, (input, caller) => this.protectElement(input, caller), false),
         this.toolDefinition('apply_adaptation', 'Pin, release, cut, or restore one declared busywork step.', { type: 'object', properties: { stepId: { type: 'string', description: 'Stable ID of one page-declared shed-ladder step.' }, action: { type: 'string', enum: ['shed', 'restore', 'pin', 'unpin'], description: 'Bounded action to apply to the declared step.' } }, required: ['stepId', 'action'], additionalProperties: false }, (input, caller) => this.applyAdaptation(input, caller), false),
-        this.toolDefinition('get_intervention_receipts', 'Read the newest intervention receipts and any evidence gaps.', { type: 'object', properties: { sinceIso: { type: 'string', description: 'Optional ISO timestamp; return receipts at or after this time.' }, limit: { ...integer, minimum: 1, maximum: 100, description: 'Maximum newest-first receipts to return; defaults to 20.' } }, additionalProperties: false }, (input) => this.interventionReceipts(input), true)
+        this.toolDefinition('get_intervention_receipts', 'Read the newest intervention receipts and any evidence gaps.', { type: 'object', properties: { sinceIso: { type: 'string', description: 'Optional cutoff; return receipts at or after it. Accepted: YYYY-MM-DD, a real calendar day read as UTC midnight; or that date plus THH:MM, THH:MM:SS or THH:MM:SS.fraction and a required Z, +HH:MM or -HH:MM. Hours and offset hours 00-23; minutes, seconds and offset minutes 00-59. Any other string is refused, including impossible days, hour 24 and times without a zone.' }, limit: { ...integer, minimum: 1, maximum: 100, description: 'Maximum newest-first receipts to return; defaults to 20.' } }, additionalProperties: false }, (input) => this.interventionReceipts(input), true)
       ];
     }
 
