@@ -501,7 +501,7 @@
         this.interactions.push(item);
         if (this.interactions.length > HISTORY_LIMITS.interactions) this.interactions.shift();
       }
-      this.updateAfterMeasurement(item);
+      this.updateAfterMeasurement(item, entry.startTime);
     }
 
     recordPageMeasuredClick(event) {
@@ -533,14 +533,16 @@
       return true;
     }
 
-    updateAfterMeasurement(interaction) {
+    updateAfterMeasurement(interaction, matchStartTime = interaction.startTime) {
       const comparison = this.openComparison;
       if (!comparison || interaction.startTime < comparison.shedAt) return;
       const { interactionId, startTime, trust } = interaction;
+      const effectiveStart = Number.isFinite(matchStartTime) ? matchStartTime : startTime;
       const paired = comparison.paired;
       if (paired && paired.interactionId !== interactionId) {
         const promotesEstimate = paired.trust === 'page-measured' && trust === 'trusted-user'
-          && this.sameInteractionStart(paired.startTime, startTime);
+          && (this.sameInteractionStart(paired.startTime, startTime)
+            || this.sameInteractionStart(paired.startTime, effectiveStart));
         if (!promotesEstimate) return;
       }
       const shedReceipt = this.receipts.find((receipt) => receipt.id === comparison.receiptId);

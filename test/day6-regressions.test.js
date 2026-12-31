@@ -214,6 +214,31 @@ test('only matching browser timing can promote a page-measured after-cut click',
   runtime.stop();
 });
 
+test('a held click with earlier pointerdown still promotes its page-measured after-cut estimate', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const cut = cutCrowd(env, seam);
+  env.clock.now = 2090;
+  seam.recordPageMeasuredClick({ isTrusted: true, timeStamp: 2080 });
+  env.clock.now = 2170;
+  [...env.timeouts.values()][0].callback();
+  const estimate = readComparison(seam, cut.id);
+  assert.equal(estimate.interaction.trust, 'page-measured');
+  assert.equal(estimate.interaction.afterMs, 10);
+  observer(env, 'event').callback({ getEntries: () => [
+    { name: 'pointerdown', interactionId: 4, duration: 24, startTime: 2000 },
+    { name: 'click', interactionId: 4, duration: 152, startTime: 2080 }
+  ] });
+  const promoted = readComparison(seam, cut.id);
+  assert.equal(promoted.id, estimate.id);
+  assert.equal(promoted.interaction.trust, 'trusted-user');
+  assert.equal(promoted.interaction.interactionId, 4);
+  assert.equal(promoted.interaction.afterMs, 152);
+  runtime.stop();
+});
+
 test('a manual cut after restoration does not reopen the old automatic cut comparison', () => {
   const env = sandbox();
   const runtime = runtimeIn(env);
