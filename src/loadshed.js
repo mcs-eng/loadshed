@@ -28,7 +28,9 @@
       if (Number(match[4]) > 23 || Number(match[5]) > 59 || (match[6] !== undefined && Number(match[6]) > 59)) return NaN;
       if (match[8] !== undefined && (Number(match[8]) > 23 || Number(match[9]) > 59)) return NaN;
     }
-    return Date.parse(text);
+    // Receipts have whole milliseconds. Round an inclusive cutoff up if Date.parse drops a nonzero remainder.
+    const subMillisecond = /\.\d{3}0*[1-9]/.test(text);
+    return Date.parse(text) + (subMillisecond ? 1 : 0);
   }
   const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
   const now = () => performance.now();
@@ -499,7 +501,7 @@
         this.interactions.push(item);
         if (this.interactions.length > HISTORY_LIMITS.interactions) this.interactions.shift();
       }
-      this.updateAfterMeasurement(item);
+      this.updateAfterMeasurement(item, entry.startTime);
     }
 
     recordPageMeasuredClick(event) {
@@ -531,19 +533,29 @@
       return true;
     }
 
-    updateAfterMeasurement(interaction) {
+    updateAfterMeasurement(interaction, matchStartTime = interaction.startTime) {
       const comparison = this.openComparison;
       if (!comparison || interaction.startTime < comparison.shedAt) return;
+      const { interactionId, startTime, trust } = interaction;
+      const effectiveStart = Number.isFinite(matchStartTime) ? matchStartTime : startTime;
+      const paired = comparison.paired;
+      if (paired && paired.interactionId !== interactionId) {
+        const promotesEstimate = paired.trust === 'page-measured' && trust === 'trusted-user'
+          && (this.sameInteractionStart(paired.startTime, startTime)
+            || this.sameInteractionStart(paired.startTime, effectiveStart));
+        if (!promotesEstimate) return;
+      }
       const shedReceipt = this.receipts.find((receipt) => receipt.id === comparison.receiptId);
       if (!shedReceipt?.interaction) return;
+      comparison.paired = { interactionId, startTime, trust };
       shedReceipt.interaction.afterMs = interaction.duration;
-      shedReceipt.interaction.interactionId = interaction.interactionId;
-      shedReceipt.interaction.trust = interaction.trust === 'page-measured'
+      shedReceipt.interaction.interactionId = interactionId;
+      shedReceipt.interaction.trust = trust === 'page-measured'
         ? 'page-measured'
         : shedReceipt.interaction.beforeMs === null ? 'before-sample-uncaptured' : 'trusted-user';
       shedReceipt.evidenceGaps = this.evidenceGaps();
       const existing = this.receipts.find((receipt) => receipt.kind === 'measurement' && receipt.shedReceiptId === shedReceipt.id);
-      const measuredLabel = interaction.trust === 'page-measured'
+      const measuredLabel = trust === 'page-measured'
         ? ' (page-measured; the browser reports only clicks over 16 ms)'
         : '';
       const summary = shedReceipt.interaction.beforeMs === null

@@ -155,6 +155,90 @@ test('a trusted click while the cut is still open completes the before/after com
   runtime.stop();
 });
 
+function readComparison(seam, shedId) {
+  const { receipts } = seam.getSnapshot();
+  const shed = receipts.find((item) => item.id === shedId);
+  const measurements = receipts.filter((item) => item.kind === 'measurement' && item.shedReceiptId === shedId);
+  assert.equal(measurements.length, 1);
+  const [measurement] = measurements;
+  for (const key of ['interactionId', 'afterMs', 'trust']) {
+    assert.equal(measurement.interaction[key], shed.interaction[key], key);
+  }
+  return measurement;
+}
+
+test('the first after-cut interaction can grow but a different click cannot rewrite either receipt', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const cut = cutCrowd(env, seam);
+  trustedClick(env, 2, 24, 2000);
+  const first = readComparison(seam, cut.id);
+  assert.equal(first.interaction.afterMs, 24);
+  trustedClick(env, 2, 40, 2030);
+  const grown = readComparison(seam, cut.id);
+  assert.equal(grown.id, first.id);
+  assert.equal(grown.interaction.interactionId, 2);
+  assert.equal(grown.interaction.afterMs, 40);
+  assert.match(grown.summary, /40 ms after/);
+  trustedClick(env, 3, 160, 2500);
+  assert.equal(seam.inspect().interaction.latestTrusted.interactionId, 3);
+  assert.deepEqual(readComparison(seam, cut.id), grown);
+  runtime.stop();
+});
+
+test('only matching browser timing can promote a page-measured after-cut click', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const cut = cutCrowd(env, seam);
+  env.clock.now = 2010;
+  seam.recordPageMeasuredClick({ isTrusted: true, timeStamp: 2000 });
+  env.clock.now = 2090;
+  [...env.timeouts.values()][0].callback();
+  const estimate = readComparison(seam, cut.id);
+  assert.equal(estimate.interaction.trust, 'page-measured');
+  assert.equal(estimate.interaction.afterMs, 10);
+  trustedClick(env, 3, 160, 2200);
+  assert.deepEqual(readComparison(seam, cut.id), estimate);
+  observer(env, 'event').callback({ getEntries: () => [
+    { name: 'click', interactionId: 4, duration: 56, startTime: 2000 }
+  ] });
+  const promoted = readComparison(seam, cut.id);
+  assert.equal(promoted.id, estimate.id);
+  assert.equal(promoted.interaction.trust, 'trusted-user');
+  assert.equal(promoted.interaction.interactionId, 4);
+  assert.equal(promoted.interaction.afterMs, 56);
+  runtime.stop();
+});
+
+test('a held click with earlier pointerdown still promotes its page-measured after-cut estimate', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const cut = cutCrowd(env, seam);
+  env.clock.now = 2090;
+  seam.recordPageMeasuredClick({ isTrusted: true, timeStamp: 2080 });
+  env.clock.now = 2170;
+  [...env.timeouts.values()][0].callback();
+  const estimate = readComparison(seam, cut.id);
+  assert.equal(estimate.interaction.trust, 'page-measured');
+  assert.equal(estimate.interaction.afterMs, 10);
+  observer(env, 'event').callback({ getEntries: () => [
+    { name: 'pointerdown', interactionId: 4, duration: 24, startTime: 2000 },
+    { name: 'click', interactionId: 4, duration: 152, startTime: 2080 }
+  ] });
+  const promoted = readComparison(seam, cut.id);
+  assert.equal(promoted.id, estimate.id);
+  assert.equal(promoted.interaction.trust, 'trusted-user');
+  assert.equal(promoted.interaction.interactionId, 4);
+  assert.equal(promoted.interaction.afterMs, 152);
+  runtime.stop();
+});
+
 test('a manual cut after restoration does not reopen the old automatic cut comparison', () => {
   const env = sandbox();
   const runtime = runtimeIn(env);
@@ -394,6 +478,22 @@ function checkSinceIsoGrammar(fixedIso) {
   for (const text of later) assert.equal(count(text), 0, `${text} must exclude receipts older than it`);
   runtime.stop();
 }
+
+test('sinceIso includes a whole-millisecond receipt only through its exact instant', async () => {
+  const runtime = runtimeIn(sandboxAt('2026-12-15T23:59:59.500Z'));
+  runtime.testSeam().setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const tool = agentTool(runtime, 'get_intervention_receipts');
+  for (const [sinceIso, expected] of [
+    ['2026-12-15T23:59:59.49999Z', 1],
+    ['2026-12-15T23:59:59.500000Z', 1],
+    ['2026-12-16T05:29:59.500000+05:30', 1],
+    ['2026-12-15T23:59:59.5001Z', 0],
+    ['2026-12-15T18:59:59.500001-05:00', 0]
+  ]) {
+    assert.equal((await tool.execute({ sinceIso })).receipts.length, expected, sinceIso);
+  }
+  runtime.stop();
+});
 
 test('the sinceIso tool description states the field ranges and that any other string is refused', () => {
   const runtime = runtimeIn(sandboxAt('2026-12-15T12:00:00.000Z'));
