@@ -488,12 +488,16 @@
         }
         return;
       }
-      const pageMeasuredIndex = this.interactions.findIndex((item) => item.trust === 'page-measured' && this.sameInteractionStart(item.startTime, entry.startTime));
-      if (pageMeasuredIndex !== -1) this.interactions.splice(pageMeasuredIndex, 1);
+      if (entry.name === 'click') {
+        const pageMeasuredIndex = this.interactions.findIndex((item) => item.trust === 'page-measured' && this.sameInteractionStart(item.startTime, entry.startTime));
+        if (pageMeasuredIndex !== -1) this.interactions.splice(pageMeasuredIndex, 1);
+      }
       const existing = this.interactions.find((item) => item.interactionId === entry.interactionId);
       const item = existing || { interactionId: entry.interactionId, duration: entry.duration, name: entry.name, startTime: entry.startTime, observedAt: now(), trust: 'trusted-user' };
       item.duration = Math.max(item.duration, entry.duration);
       item.name = entry.name;
+      // A held click can start with a much earlier pointerdown. Match the fallback to the click itself.
+      if (entry.name === 'click') item.clickStartTime = entry.startTime;
       item.startTime = Math.min(item.startTime, entry.startTime);
       item.observedAt = now();
       item.trust = 'trusted-user';
@@ -501,7 +505,7 @@
         this.interactions.push(item);
         if (this.interactions.length > HISTORY_LIMITS.interactions) this.interactions.shift();
       }
-      this.updateAfterMeasurement(item, entry.startTime);
+      this.updateAfterMeasurement(item);
     }
 
     recordPageMeasuredClick(event) {
@@ -514,7 +518,7 @@
       timer = setTimeout(() => {
         if (this.pageMeasurementTimers.get(startTime) !== timer) return;
         this.pageMeasurementTimers.delete(startTime);
-        if (this.interactions.some((item) => item.trust === 'trusted-user' && this.sameInteractionStart(item.startTime, startTime))) return;
+        if (this.interactions.some((item) => this.sameInteractionStart(item.clickStartTime, startTime))) return;
         const item = {
           interactionId: `page-measured-${++this.pageMeasuredSequence}`,
           duration,
@@ -533,17 +537,16 @@
       return true;
     }
 
-    updateAfterMeasurement(interaction, matchStartTime = interaction.startTime) {
+    updateAfterMeasurement(interaction) {
       const comparison = this.openComparison;
       if (!comparison || interaction.startTime < comparison.shedAt) return;
       const { interactionId, startTime, trust } = interaction;
-      const effectiveStart = Number.isFinite(matchStartTime) ? matchStartTime : startTime;
       const paired = comparison.paired;
       if (paired && paired.interactionId !== interactionId) {
         const promotesEstimate = paired.trust === 'page-measured' && trust === 'trusted-user'
-          && (this.sameInteractionStart(paired.startTime, startTime)
-            || this.sameInteractionStart(paired.startTime, effectiveStart));
-        if (!promotesEstimate) return;
+          && this.sameInteractionStart(paired.startTime, interaction.clickStartTime);
+        // Timer and observer callbacks can arrive out of order. Compare interaction starts.
+        if (!promotesEstimate && startTime >= paired.startTime) return;
       }
       const shedReceipt = this.receipts.find((receipt) => receipt.id === comparison.receiptId);
       if (!shedReceipt?.interaction) return;

@@ -188,6 +188,35 @@ test('the first after-cut interaction can grow but a different click cannot rewr
   runtime.stop();
 });
 
+for (const gap of [50, 6]) {
+  for (const keyFirst of [true, false]) {
+    test(`a click beats a keydown ${gap} ms later reported ${keyFirst ? 'before' : 'after'} the fallback`, () => {
+      const env = sandbox();
+      const runtime = runtimeIn(env);
+      const seam = runtime.testSeam();
+      seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+      const cut = cutCrowd(env, seam);
+      env.clock.now = 2005;
+      seam.recordPageMeasuredClick({ isTrusted: true, timeStamp: 2000 });
+      const fallback = [...env.timeouts.values()].find((timer) => timer.milliseconds === 80);
+      const reportKey = () => observer(env, 'event').callback({ getEntries: () => [
+        { name: 'keydown', interactionId: 3, duration: 24, startTime: 2000 + gap }
+      ] });
+      env.clock.now = 2080;
+      if (keyFirst) reportKey();
+      env.clock.now = 2085;
+      fallback.callback();
+      if (!keyFirst) reportKey();
+      const result = readComparison(seam, cut.id);
+      assert.equal(result.interaction.afterMs, 5);
+      assert.equal(result.interaction.trust, 'page-measured');
+      assert.match(result.summary, /5 ms after/);
+      assert.equal(seam.inspect().interaction.trustedCount, 3);
+      runtime.stop();
+    });
+  }
+}
+
 test('only matching browser timing can promote a page-measured after-cut click', () => {
   const env = sandbox();
   const runtime = runtimeIn(env);
@@ -236,6 +265,32 @@ test('a held click with earlier pointerdown still promotes its page-measured aft
   assert.equal(promoted.interaction.trust, 'trusted-user');
   assert.equal(promoted.interaction.interactionId, 4);
   assert.equal(promoted.interaction.afterMs, 152);
+  trustedClick(env, 5, 32, 2300);
+  assert.deepEqual(readComparison(seam, cut.id), promoted);
+  runtime.stop();
+});
+
+test('a late pointerdown moves a held click ahead of a keydown without duplicating the click', () => {
+  const env = sandbox();
+  const runtime = runtimeIn(env);
+  const seam = runtime.testSeam();
+  seam.setSmoothnessContract({ maxInteractionLatencyMs: 100, protectedElement: 'always', active: true });
+  const cut = cutCrowd(env, seam);
+  env.clock.now = 2090;
+  seam.recordPageMeasuredClick({ isTrusted: true, timeStamp: 2080 });
+  env.clock.now = 2150;
+  observer(env, 'event').callback({ getEntries: () => [
+    { name: 'keydown', interactionId: 3, duration: 24, startTime: 2050 },
+    { name: 'click', interactionId: 4, duration: 56, startTime: 2080 },
+    { name: 'pointerdown', interactionId: 4, duration: 32, startTime: 2000 }
+  ] });
+  env.clock.now = 2170;
+  [...env.timeouts.values()][0].callback();
+  const result = readComparison(seam, cut.id);
+  assert.equal(result.interaction.interactionId, 4);
+  assert.equal(result.interaction.afterMs, 56);
+  assert.equal(result.interaction.trust, 'trusted-user');
+  assert.equal(seam.inspect().interaction.trustedCount, 3);
   runtime.stop();
 });
 
